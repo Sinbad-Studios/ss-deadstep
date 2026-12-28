@@ -41,6 +41,54 @@ img { max-width: 100%; display: block; }
 [data-chapter="forgotten-ruins"] { --hall: url("../assets/ruins-hall.jpg"); --accent: #8ac8df; }
 [data-chapter="ashen-foundry"] { --hall: url("../assets/foundry-hall.jpg"); --accent: #f4ac68; }
 [data-chapter="hollow-crypt"] { --hall: url("../assets/crypt-hall.jpg"); --accent: #cab2fc; }
+[data-chapter="briar-keep"] {
+  --painting: url("../assets/briar-keep-cover.jpg");
+  --accent: #abed80;
+  --tile-row: 0%;
+  --torch-hue: 65deg;
+}
+[data-chapter="frostspire"] {
+  --painting: url("../assets/frostspire-cover.jpg");
+  --accent: #a0dcff;
+  --tile-row: 16.66667%;
+  --torch-hue: 161deg;
+}
+[data-chapter="sunken-vault"] {
+  --painting: url("../assets/sunken-vault-cover.jpg");
+  --accent: #7ff5dc;
+  --tile-row: 33.33333%;
+  --torch-hue: 123deg;
+}
+[data-chapter="storm-belfry"] {
+  --painting: url("../assets/storm-belfry-cover.jpg");
+  --accent: #ffc964;
+  --tile-row: 50%;
+  --torch-hue: 5deg;
+}
+[data-chapter="gilded-tomb"] {
+  --painting: url("../assets/gilded-tomb-cover.jpg");
+  --accent: #ffce72;
+  --tile-row: 66.66667%;
+  --torch-hue: -12deg;
+}
+[data-chapter="blood-moon-court"] {
+  --painting: url("../assets/blood-moon-court-cover.jpg");
+  --accent: #ff99a4;
+  --tile-row: 83.33333%;
+  --torch-hue: -48deg;
+}
+[data-chapter="starless-throne"] {
+  --painting: url("../assets/starless-throne-cover.jpg");
+  --accent: #d5acff;
+  --tile-row: 100%;
+  --torch-hue: 224deg;
+}
+/* Later chapters use one painting for the cover, chapter card and hall. */
+:where([data-chapter]) {
+  --hall: var(--painting);
+  --mote: var(--accent);
+  --light: var(--accent);
+}
 body[data-screen="game"] .backdrop {
   background:
     linear-gradient(#0c0b1666, #0b0b1126 28%, #0b0b1155 53%, #060509c7),
@@ -70,6 +118,24 @@ body[data-screen="game"] .backdrop {
 .icon-heart { color: #f18a78; }
 .icon-potion { color: #a3c389; }
 .icon-crown, .icon-bolt { color: var(--gold); }
+.build-icon, .supply-icon, .talent-icon {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  pointer-events: none;
+}
+.build-icon {
+  background: url("../assets/upgrade-icons.png") no-repeat;
+  background-size: 500% 300%;
+}
+.supply-icon {
+  background: url("../assets/supply-icons.png") no-repeat;
+  background-size: 200% 200%;
+}
+.talent-icon {
+  background: url("../assets/talent-icons.png") no-repeat;
+  background-size: 500% 100%;
+}
 
 .button {
   position: relative;
@@ -446,6 +512,14 @@ body[data-screen="game"] .backdrop {
   color: #572c1e;
   margin: 15px 0 6px;
 }
+.shop-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.shop-tabs .button { padding-inline: 4px; font-size: .84rem; }
+.item-detail { display: block; margin-top: 3px; color: #733a20; font-size: .78rem; font-weight: 700; }
 .store-card {
   display: flex;
   align-items: center;
@@ -524,10 +598,16 @@ body[data-screen="game"] .backdrop {
 }
 .game-screen {
   width: min(100%, 464px);
+  --tiles: url("../assets/campaign-tiles.jpg");
+  --tile-size: 400% 700%;
   max-height: calc(100svh - var(--safe-top) - var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.game-screen:is([data-chapter="forgotten-ruins"], [data-chapter="ashen-foundry"], [data-chapter="hollow-crypt"]) {
+  --tiles: url("../assets/dungeon-tiles.jpg");
+  --tile-size: 400% 300%;
 }
 .game-screen[data-chapter="ashen-foundry"] {
   --tile-row: 50%;
@@ -658,9 +738,9 @@ body[data-screen="game"] .backdrop {
   display: grid;
   place-items: center;
   background-color: #263b49;
-  background-image: url("../assets/dungeon-tiles.jpg");
+  background-image: var(--tiles);
   background-position: var(--tile-column, 0%) var(--tile-row, 0%);
-  background-size: 400% 300%;
+  background-size: var(--tile-size);
   background-repeat: no-repeat;
 }
 :where(.board-row:nth-child(odd)) .tile:where(:nth-child(3n + 2)),
@@ -802,7 +882,7 @@ body[data-screen="game"] .backdrop {
   display: block;
   width: 100%;
   height: 100%;
-  background: var(--actors) 0 var(--row, 0%) / 300% 300% no-repeat;
+  background: var(--actors) 0 var(--row, 0%) / 300% var(--actor-height, 300%) no-repeat;
 }
 .sprite-slime, .sprite-king, .sprite-bat, .sprite-golem { --actors: url("../assets/ruins-actors.png"); }
 .sprite-bomb, .sprite-imp, .sprite-boxer { --actors: url("../assets/forge-actors.png"); }
@@ -810,9 +890,40 @@ body[data-screen="game"] .backdrop {
 .sprite-knight, .sprite-warden, .sprite-regent { --actors: url("../assets/champions-actors.png"); }
 .sprite-bat, .sprite-imp, .sprite-wraith, .sprite-warden { --row: 50%; }
 .sprite-golem, .sprite-boxer, .sprite-priest, .sprite-regent { --row: 100%; }
+.sprite-briar, .sprite-beetle, .sprite-witch, .sprite-elder {
+  --actors: url("../assets/briar-keep-actors.png");
+  --actor-height: 400%;
+}
+.sprite-owl, .sprite-wolf, .sprite-glacier, .sprite-yeti {
+  --actors: url("../assets/frostspire-actors.png");
+  --actor-height: 400%;
+}
+.sprite-crab, .sprite-sailor, .sprite-siren, .sprite-kraken {
+  --actors: url("../assets/sunken-vault-actors.png");
+  --actor-height: 400%;
+}
+.sprite-spark, .sprite-raven, .sprite-bell, .sprite-gargoyle {
+  --actors: url("../assets/storm-belfry-actors.png");
+  --actor-height: 400%;
+}
+.sprite-mummy, .sprite-scarab, .sprite-cobra, .sprite-pharaoh {
+  --actors: url("../assets/gilded-tomb-actors.png");
+  --actor-height: 400%;
+}
+.sprite-duelist, .sprite-direwolf, .sprite-siphon, .sprite-queen {
+  --actors: url("../assets/blood-moon-court-actors.png");
+  --actor-height: 400%;
+}
+.sprite-sentinel, .sprite-eye, .sprite-oracle, .sprite-emperor {
+  --actors: url("../assets/starless-throne-actors.png");
+  --actor-height: 400%;
+}
+.sprite-beetle, .sprite-wolf, .sprite-sailor, .sprite-raven, .sprite-scarab, .sprite-direwolf, .sprite-eye { --row: 33.33333%; }
+.sprite-witch, .sprite-glacier, .sprite-siren, .sprite-bell, .sprite-cobra, .sprite-siphon, .sprite-oracle { --row: 66.66667%; }
+.sprite-elder, .sprite-yeti, .sprite-kraken, .sprite-gargoyle, .sprite-pharaoh, .sprite-queen, .sprite-emperor { --row: 100%; }
 .entity-slime .actor-pose { inset: -2% 11% 16%; }
 .entity-knight .actor-pose { inset: -5% 0 5%; filter: drop-shadow(0 2px 2px #05070c) brightness(1.13); }
-.entity-bat .actor-pose, .entity-wraith .actor-pose, .entity-regent .actor-pose {
+:is(.entity-bat, .entity-wraith, .entity-regent, .entity-raven, .entity-owl, .entity-spark, .entity-eye, .entity-oracle, .entity-sailor) .actor-pose {
   animation: hover-actor 1.9s var(--offset) ease-in-out infinite;
 }
 .entity-bat .sprite { animation: flap .48s var(--offset) steps(1) infinite; }
@@ -1034,7 +1145,77 @@ body[data-screen="game"] .backdrop {
 }
 .door-tag b, .door-tag .icon { color: var(--door); }
 
+.supply-bar {
+  position: relative;
+  container-type: inline-size;
+  z-index: 8;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+  flex: none;
+}
+.hud-entry {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.hud-tip {
+  display: none;
+  position: absolute;
+  inset: auto 0 calc(100% + 7px);
+  margin-inline: auto;
+  width: fit-content;
+  max-width: 100%;
+  padding: 9px 13px;
+  background: #211c18;
+  border: 1px solid var(--gold);
+  border-radius: 4px;
+  box-shadow: 0 3px 14px #000b;
+  color: var(--ink);
+  font-size: .88rem;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+}
+.hud-tip strong { display: block; color: var(--gold); }
+.hud-entry.inspecting .hud-tip,
+.hud-entry > :focus-visible + .hud-tip { display: block; }
+.game-screen:has(.inspecting) .hud-entry:not(.inspecting) .hud-tip { display: none; }
+.supply-slot {
+  width: 100%;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 1px;
+  background: var(--metal);
+  border-color: var(--bevel);
+  box-shadow: var(--frame);
+  font-size: .82rem;
+}
+.supply-slot span { display: inline-flex; align-items: center; gap: 4px; }
+.supply-slot .supply-icon { width: clamp(20px, 7cqi, 28px); }
+.supply-slot small { color: var(--gold); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.supply-slot:disabled { opacity: .72; pointer-events: none; }
+.supply-slot.spent { filter: grayscale(1); opacity: .56; }
+.supply-slot.active:disabled {
+  opacity: 1;
+  background: linear-gradient(#204937, #122d24);
+  border-color: #86eeb1;
+  box-shadow: inset 0 -3px #59c88b, 0 0 8px #5bdb9b40;
+}
+.supply-slot.active small { color: #a1ffca; }
+@container (max-width: 300px) {
+  .supply-slot span { gap: 2px; font-size: .74rem; }
+  .supply-slot small { font-size: .66rem; }
+}
+@media (max-width: 360px) {
+  .supply-bar { gap: 3px; }
+  .supply-slot small { font-size: .69rem; }
+}
 .control-dock {
+  position: relative;
+  z-index: 9;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 10px;
@@ -1072,10 +1253,41 @@ body[data-screen="game"] .backdrop {
 .turn-stat span:not(.eyebrow) { margin-left: 4px; white-space: nowrap; font-size: .86rem; font-weight: 700; }
 .turn-stat .icon { color: var(--accent); }
 .kill-count { margin-top: 8px; color: #cfbaa1; font-size: .79rem; }
-.upgrade-strip { display: grid; gap: 3px; margin-top: 5px; }
-.upgrade-chips { display: flex; flex-wrap: wrap; gap: 3px; max-height: 43px; overflow: auto; }
-.upgrade-chips span { font-size: .69rem; padding: 2px 4px; border-radius: 2px; background: var(--well); border: 1px solid var(--edge); }
-.upgrade-chips b { color: var(--gold); }
+.upgrade-strip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin-top: 5px; }
+/* Keep the dock as the tooltip's containing block so it clears the scrolling row. */
+.upgrade-chips {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bevel) var(--well);
+}
+.upgrade-icon {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  background: radial-gradient(#47392b, #151211);
+  border: 1px solid #79664e;
+  border-radius: 5px;
+  cursor: help;
+}
+.upgrade-icon.equipped { border: 2px solid var(--gold); background: radial-gradient(#73512c, #24180e); }
+.upgrade-icon > * { grid-area: 1 / 1; }
+.upgrade-icon b {
+  place-self: end;
+  background: #1b130ef5;
+  color: #ffdc94;
+  border-radius: 4px 0 3px 0;
+  font-size: .75rem;
+  line-height: 1.1;
+  padding: 1px 3px;
+  pointer-events: none;
+}
+.upgrade-icon:focus-visible, .inspecting .upgrade-icon {
+  outline: 2px solid #ffe2a7;
+  outline-offset: -2px;
+}
+.supply-bar + .control-dock .hud-tip { bottom: calc(100% + 70px); }
 
 .dialog-body, .results-screen { text-align: center; }
 .results-screen { padding: 13px; max-width: 432px; }
@@ -1314,6 +1526,9 @@ dialog::backdrop { background: #100c09b8; }
   .game-screen { gap: 6px; }
   .run-hud { margin-top: 2px; padding-block: 4px 1px; }
   .room-meta { gap: 3px; padding-block: 4px; }
+  /* A boss kill ends the run immediately. Leave this space for the warning. */
+  .boss-banner ~ .room-meta .door-legend { display: none; }
+  .board-space { min-height: 186px; }
 }
 @media (max-height: 550px) and (max-width: 559px) {
   .game-screen { max-height: none; }
@@ -1355,9 +1570,9 @@ dialog::backdrop { background: #100c09b8; }
   .game-stage, .board-space { display: contents; }
   .game-screen .board-shell {
     width: max(210px, min(46vw, calc(100svh - 24px)));
-    grid-area: 1 / 1 / span 4;
+    grid-area: 1 / 1 / span 5;
   }
-  .game-top, .boss-banner, .room-meta, .control-dock { grid-column: 2; }
+  .game-top, .boss-banner, .room-meta, .supply-bar, .control-dock { grid-column: 2; }
   .game-header h1 { font-size: clamp(1rem, 2.7vw, 1.4rem); }
   .board-shell { overflow: clip; }
 }

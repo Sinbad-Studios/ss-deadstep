@@ -1,4 +1,4 @@
-import { CHAPTERS, EDGES, ENEMIES, ROOMS, SIZE } from './config.js?v=8';
+import { CHAPTERS, EDGES, ENEMIES, ROOMS, SIZE } from './config.js?v=16';
 import { at, distance, neighbors, position, reachable, same, shuffled } from './grid.js';
 
 const TEMPLATES = [
@@ -25,7 +25,26 @@ const CHAPTER_TEMPLATES = {
 const BOSS_TEMPLATES = {
   'ashen-foundry': [[1, 1], [5, 1], [1, 5], [5, 5]],
   'hollow-crypt': [[1, 1], [5, 1], [2, 3], [4, 3], [1, 5], [5, 5]],
+  'briar-keep': [[1, 2], [2, 1], [4, 5], [5, 4]],
+  frostspire: [[1, 1], [5, 2], [1, 4], [5, 5]],
+  'sunken-vault': [[2, 1], [4, 1], [2, 5], [4, 5]],
+  'storm-belfry': [[1, 3], [5, 3], [3, 1], [3, 5]],
+  'gilded-tomb': [[2, 2], [2, 4], [4, 2], [4, 4]],
+  'blood-moon-court': [[2, 1], [4, 1], [1, 3], [5, 3], [3, 5]],
+  'starless-throne': [[1, 2], [5, 2], [2, 4], [4, 4], [3, 1]],
 };
+
+// Rotate each new arena's pillars and add cover to make its regular rooms.
+for (const [id, pillars] of Object.entries(BOSS_TEMPLATES)) {
+  if (CHAPTER_TEMPLATES[id]) continue;
+  const layouts = [];
+  let rotated = pillars;
+  for (const corners of [[[1, 1], [5, 5]], [[1, 5], [5, 1]], [[2, 3], [4, 3]], [[3, 2], [3, 4]]]) {
+    layouts.push([...rotated, ...corners]);
+    rotated = rotated.map(([x, y]) => [SIZE - 1 - y, x]);
+  }
+  CHAPTER_TEMPLATES[id] = layouts;
+}
 
 export function roomTypes(chapter, next) {
   if (!Number.isInteger(next) || next < 1 || next > chapter.rooms) return [];
@@ -47,7 +66,7 @@ function encounter(number, type, random, chapter) {
   if (number === 1) return [basic, flanker];
 
   // Introduce the specialist on the first full battle. Never stack healers.
-  const count = type === 'elite' ? 5 : number >= Math.ceil(chapter.rooms / 2) ? 4 : 3;
+  const count = type === 'elite' || number === chapter.rooms - 1 ? 5 : number >= Math.ceil(chapter.rooms / 2) ? 4 : 3;
   const types = [basic, flanker];
   if (number <= 3 || type === 'elite' || random() < .7) types.push(specialist);
   while (types.length < count) types.push(random() < .5 ? basic : flanker);
@@ -65,7 +84,7 @@ export function generateRoom(number, type, entranceEdge, random = Math.random, c
   const exits = options.length > 3 ? shuffled(options, random).slice(0, 3) : options;
   const edges = shuffled(EDGES.map((_, index) => index).filter(index => index !== entranceEdge), random);
   const doors = exits.map((destination, index) => ({
-    ...EDGES[edges[index]], edge: edges[index], destination, locked: type === 'boss',
+    ...EDGES[edges[index]], edge: edges[index], destination, locked: type === 'boss' || type === 'elite',
   }));
   const alternate = CHAPTER_TEMPLATES[chapter.id];
   const bossArena = BOSS_TEMPLATES[chapter.id];
@@ -90,18 +109,24 @@ export function generateRoom(number, type, entranceEdge, random = Math.random, c
   const types = encounter(number, type, random, chapter);
   const enemySpots = candidates.filter(point => distance(point, start) >= (number === 1 ? 3 : 2) && distanceFromDoor(point));
   const enemies = types.map((kind, index) => createEnemy(kind, { x: enemySpots[index].x, y: enemySpots[index].y }, index));
+  if (type === 'elite') {
+    for (const enemy of enemies) {
+      enemy.maxHp += chapter.eliteHp ?? 0;
+      enemy.hp = enemy.maxHp;
+    }
+  }
   const pickups = candidates.filter(point => !enemies.some(enemy => same(enemy, point)) && distanceFromDoor(point));
   const add = (kind, count, amount) => {
     for (const point of pickups.splice(0, count)) Object.assign(point, { kind, amount });
   };
 
-  add('gold', type === 'treasure' ? 7 : type === 'healing' ? 1 : 2, type === 'treasure' ? 10 : 5);
+  add('gold', type === 'treasure' ? 7 : type === 'healing' ? 1 : 2, type === 'treasure' ? 4 : 2);
   if (type === 'healing') {
     const nearEntrance = pickups.findIndex(point => distance(point, start) === 1);
     if (nearEntrance > 0) pickups.unshift(...pickups.splice(nearEntrance, 1));
-    add('potion', 3, 4);
+    add('potion', 2, 3);
   } else if (number !== 1 && type !== 'treasure') {
-    add('potion', number === chapter.rooms || random() < 0.45 ? 1 : 0, 4);
+    add('potion', number === chapter.rooms || random() < 0.35 ? 1 : 0, 3);
     const safeToTrap = pickups.filter(point => distance(point, start) > 1);
     const count = type === 'elite' ? 4 : number >= 7 ? 3 : number >= 4 ? 2 : number >= 3 ? 1 : 0;
     for (const point of safeToTrap.slice(0, count + (chapter.extraTraps ?? 0))) point.kind = 'trap';

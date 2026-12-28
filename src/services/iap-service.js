@@ -1,14 +1,14 @@
 import { createId } from '../id.js';
 
 export const PRODUCTS = [
-  { id: 'starter_pack', name: 'Starter Pack', price: '$2.99', gold: 1000, gems: 200, entitlement: 'starterPack', icon: 'chest' },
+  { id: 'starter_pack', name: 'Starter Pack', price: '$2.99', gold: 300, gems: 100, entitlement: 'starterPack', icon: 'chest' },
   { id: 'gems_small', name: 'Small Gem Pack', price: '$0.99', gems: 100, icon: 'gem' },
   { id: 'gems_medium', name: 'Medium Gem Pack', price: '$4.99', gems: 550, icon: 'gem' },
   { id: 'gems_large', name: 'Large Gem Pack', price: '$9.99', gems: 1200, icon: 'gem' },
   { id: 'gems_huge', name: 'Huge Gem Pack', price: '$19.99', gems: 2600, icon: 'gem' },
-  { id: 'gold_small', name: 'Small Gold Pack', price: '$0.99', gold: 500, icon: 'coin' },
-  { id: 'gold_medium', name: 'Medium Gold Pack', price: '$4.99', gold: 3000, icon: 'coin' },
-  { id: 'gold_large', name: 'Large Gold Pack', price: '$9.99', gold: 7000, icon: 'coin' },
+  { id: 'gold_small', name: 'Small Gold Pack', price: '$0.99', gold: 200, icon: 'coin' },
+  { id: 'gold_medium', name: 'Medium Gold Pack', price: '$4.99', gold: 1100, icon: 'coin' },
+  { id: 'gold_large', name: 'Large Gold Pack', price: '$9.99', gold: 2500, icon: 'coin' },
   { id: 'remove_ads', name: 'Remove Ads', price: '$4.99', entitlement: 'removeAds', icon: 'shield' },
 ];
 

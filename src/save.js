@@ -1,12 +1,13 @@
-import { CHAPTERS, EXCHANGES, TALENTS, chapterFor } from './config.js?v=8';
+import { CHAPTERS, DAILY_GOLD, EXCHANGES, ITEMS, STOCK_LIMIT, TALENTS, chapterFor } from './config.js?v=16';
 
 export const SAVE_KEY = 'deadstep.profile';
 export const SAVE_VERSION = 2;
-export const talentCost = level => Math.round(100 * 1.5 ** level);
+export const talentCost = level => Math.round(160 * 1.6 ** level);
 
 export function defaultProfile() {
   return {
     version: SAVE_VERSION,
+    inventory: {}, equipped: null,
     gold: 0, gems: 0, talents: {}, selectedCharacter: 'knight',
     completedChapters: [], bestRooms: {}, completedRuns: 0, claimedRunIds: [], pendingRuns: [],
     ads: { goldDate: '', gemsDate: '', interstitialCounter: 0 },
@@ -44,6 +45,12 @@ function parseProfile(raw) {
   try { stored = JSON.parse(raw); } catch { return profile; }
   if (!stored || typeof stored !== 'object') return profile;
 
+  for (const [id, item] of Object.entries(ITEMS)) {
+    const limit = item.category === 'Equipment' ? 1 : STOCK_LIMIT;
+    const count = Math.min(limit, natural(stored.inventory?.[id]));
+    if (count) profile.inventory[id] = count;
+    if (count && item.category === 'Equipment' && stored.equipped === id) profile.equipped = id;
+  }
   profile.gold = natural(stored.gold);
   profile.gems = natural(stored.gems);
   profile.talents = Object.fromEntries(Object.entries(TALENTS).map(([key, talent]) => [
@@ -108,6 +115,36 @@ export class ProfileStore {
     return this.locks ? this.locks.request(SAVE_KEY, transaction) : Promise.resolve().then(transaction);
   }
 
+  buyItem(id) {
+    return this.update(profile => {
+      if (!Object.hasOwn(ITEMS, id)) return false;
+      const item = ITEMS[id];
+      const gear = item.category === 'Equipment';
+      const stock = profile.inventory[id] ?? 0;
+      if (stock >= (gear ? 1 : STOCK_LIMIT) || profile.gold < item.cost) return false;
+      profile.gold -= item.cost;
+      profile.inventory[id] = stock + 1;
+      if (gear && !profile.equipped) profile.equipped = id;
+      return true;
+    });
+  }
+
+  equip(id) {
+    return this.update(profile => {
+      if (ITEMS[id]?.category !== 'Equipment' || !profile.inventory[id]) return false;
+      profile.equipped = id;
+      return true;
+    });
+  }
+
+  consume(id) {
+    return this.update(profile => {
+      if (!Object.hasOwn(ITEMS, id) || ITEMS[id].category === 'Equipment' || !profile.inventory[id]) return false;
+      profile.inventory[id]--;
+      return true;
+    });
+  }
+
   buyTalent(id) {
     return this.update(profile => {
       const level = profile.talents[id] ?? 0;
@@ -148,7 +185,7 @@ export class ProfileStore {
       const day = localDate(date);
       if (profile.ads[key] === day) return false;
       profile.ads[key] = day;
-      profile[currency] += currency === 'gold' ? 100 : 10;
+      profile[currency] += currency === 'gold' ? DAILY_GOLD : 10;
       return true;
     });
   }

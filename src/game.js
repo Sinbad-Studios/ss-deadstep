@@ -1,17 +1,25 @@
 import {
   BONUS_CHOICES, COMBOS, DIRECTIONS, ENEMIES, ROOM_CLEAR, SIZE, UPGRADES, chapterFor, xpRequired,
-} from './config.js?v=8';
-import { at, distance, inside, lineFrom, neighbors, offset, reachable, same, shuffled, surrounding } from './grid.js';
+} from './config.js?v=16';
+import { at, distance, inside, lineFrom, neighbors, offset, position, reachable, same, shuffled, surrounding } from './grid.js';
 import { createId } from './id.js';
-import { createEnemy, generateRoom, roomTypes } from './rooms.js?v=9';
+import { createEnemy, generateRoom, roomTypes } from './rooms.js?v=16';
+
+const skillOf = enemy => ENEMIES[enemy.type].skill ?? enemy.type;
+const spells = { imp: 'point', spores: 'thicket', wave: 'column', siphon: 'point', fork: 'fork' };
+const smashes = { golem: 'adjacent', quake: 'ring', toll: 'cross' };
+const allRays = [...DIRECTIONS, { x: 1, y: 1 }, { x: 1, y: -1 }, { x: -1, y: 1 }, { x: -1, y: -1 }];
 
 export class DungeonRun {
-  constructor(talents = {}, { random = Math.random, id = createId(), chapterId } = {}) {
+  constructor(talents = {}, { random = Math.random, id = createId(), chapterId, equipped = null } = {}) {
     this.id = id;
     this.chapterId = chapterFor(chapterId).id;
     this.random = random;
     this.talents = { ...talents };
-    const hp = 10 + (talents.vitality ?? 0) * 2;
+    this.equipped = equipped;
+    this.supplies = {};
+    this.goldRemainder = 0;
+    const hp = 10 + (equipped === 'mail' ? 3 : 0) + (talents.vitality ?? 0) * 2;
     this.player = { id: 'player', hp, maxHp: hp, attack: 1 + (talents.strength ?? 0), defense: talents.defense ?? 0 };
     this.room = generateRoom(1, 'battle', null, random, this.chapter);
     Object.assign(this.player, this.room.start);
@@ -36,6 +44,25 @@ export class DungeonRun {
     return chapterFor(this.chapterId);
   }
 
+  canUse(id) {
+    if (this.status !== 'playing' || Object.hasOwn(this.supplies, id)) return false;
+    if (id === 'tonic') return this.player.hp < this.player.maxHp;
+    return ['ward', 'fury', 'insight'].includes(id);
+  }
+
+  useSupply(id) {
+    if (!this.canUse(id)) return false;
+    this.events = [];
+    if (id === 'tonic') this.heal(4);
+    this.supplies[id] = { tonic: 0, ward: 1, fury: 5, insight: 6 }[id];
+    return true;
+  }
+
+  get nextAttack() {
+    const echo = this.equipped === 'blade' && (this.attacks + 1) % 4 === 0;
+    return this.player.attack + (echo ? 2 : 0) + (this.supplies.fury ? 1 : 0);
+  }
+
   step(direction) {
     if (this.status !== 'playing' || !DIRECTIONS.some(cardinal => same(cardinal, direction))) return false;
     const target = offset(this.player, direction);
@@ -51,12 +78,14 @@ export class DungeonRun {
     this.defeated = [];
     this.trapEntries = [];
     if (enemy) {
+      const attack = this.nextAttack;
       this.attacks++;
+      if (this.supplies.fury) this.supplies.fury--;
       this.events.push({ type: 'attack', entity: this.player.id, direction });
       const from = { x: this.player.x, y: this.player.y };
       const beyond = offset(target, direction);
       const dash = this.upgrades.dash && this.free(beyond) && this.room.tiles[at(beyond)].kind === 'floor';
-      this.damage(enemy, this.player.attack + (dash ? this.upgrades.dash : 0));
+      this.damage(enemy, attack + (dash ? this.upgrades.dash : 0));
       if (this.upgrades.whirlwind && this.attacks % 3 === 0) {
         this.events.push({ type: 'whirlwind', point: from });
         for (const point of surrounding(from)) {
@@ -147,10 +176,15 @@ export class DungeonRun {
     }
   }
 
-  damage(entity, amount) {
+  damage(entity, amount, minimum = 1) {
     if (entity === this.player && this.godMode) return false;
     if (entity.hp <= 0) return false;
-    const damage = Math.max(1, amount - (entity.defense ?? 0));
+    if (entity === this.player && this.supplies.ward) {
+      this.supplies.ward = 0;
+      this.events.push({ type: 'block', point: { x: entity.x, y: entity.y } });
+      return false;
+    }
+    const damage = Math.max(minimum, amount - (entity.defense ?? 0));
     entity.hp = Math.max(0, entity.hp - damage);
     this.events.push({ type: 'damage', point: { x: entity.x, y: entity.y }, target: entity.id, amount: damage });
     return entity.hp === 0;
@@ -169,6 +203,13 @@ export class DungeonRun {
     const affected = surrounding(point);
     for (const entity of this.entities()) {
       if (affected.some(tile => same(entity, tile))) this.damage(entity, amount);
+    }
+  }
+
+  unlockExits() {
+    for (const door of this.room.doors) {
+      door.locked = false;
+      this.room.tiles[at(door)].locked = false;
     }
   }
 
@@ -191,12 +232,9 @@ export class DungeonRun {
       this.events.push({ type: 'death', point, enemy: enemy.type });
       if (ENEMIES[enemy.type].boss && !enemy.debugSpawn) {
         this.room.bossDefeated = true;
-        for (const door of this.room.doors) {
-          door.locked = false;
-          this.room.tiles[at(door)].locked = false;
-        }
+        this.unlockExits();
       }
-      if (enemy.type === 'bomb') this.blast(enemy, enemy.attack, 'bomb');
+      if (skillOf(enemy) === 'bomb') this.blast(enemy, enemy.attack, 'bomb');
       if (this.upgrades.explosive && this.kills % 3 === 0) this.blast(enemy, this.upgrades.explosive, 'upgrade');
       if (this.upgrades.vampire && this.kills % 5 === 0) this.heal(this.upgrades.vampire);
       enqueue();
@@ -206,13 +244,36 @@ export class DungeonRun {
   approach(enemy) {
     const currentDistance = distance(enemy, this.player);
     const target = neighbors(enemy).find(point => distance(point, this.player) < currentDistance && this.free(point));
-    if (target) this.move(enemy, target);
+    if (target) return this.move(enemy, target);
+    // Route around a corner when every direct step is blocked.
+    const queue = [this.player];
+    const seen = new Set([at(this.player)]);
+    for (const point of queue) {
+      if (distance(point, enemy) === 1) {
+        if (point !== this.player) this.move(enemy, point);
+        return;
+      }
+      for (const next of neighbors(point)) {
+        if (seen.has(at(next)) || !this.free(next)) continue;
+        seen.add(at(next));
+        queue.push(next);
+      }
+    }
+  }
+
+  hitPlayer(enemy) {
+    const before = this.player.hp;
+    this.damage(this.player, enemy.attack);
+    if (this.player.hp < before && enemy.hp < enemy.maxHp && ['drain', 'siphon'].includes(skillOf(enemy))) {
+      enemy.hp++;
+      this.events.push({ type: 'heal', target: enemy.id, point: { x: enemy.x, y: enemy.y }, amount: 1 });
+    }
   }
 
   strike(enemy) {
     const direction = { x: this.player.x - enemy.x, y: this.player.y - enemy.y };
     this.events.push({ type: 'attack', entity: enemy.id, direction });
-    this.damage(this.player, enemy.attack);
+    this.hitPlayer(enemy);
     if (this.upgrades.thorns) {
       this.events.push({ type: 'spark', point: { x: enemy.x, y: enemy.y } });
       this.damage(enemy, this.upgrades.thorns);
@@ -225,7 +286,9 @@ export class DungeonRun {
     enemy.warning = null;
     this.events.push({ type, entity: enemy.id, from: { x: enemy.x, y: enemy.y }, points });
     for (const target of this.entities()) {
-      if (target !== enemy && points.some(point => same(point, target))) this.damage(target, enemy.attack);
+      if (target === enemy || !points.some(point => same(point, target))) continue;
+      if (target === this.player) this.hitPlayer(enemy);
+      else this.damage(target, enemy.attack);
     }
   }
 
@@ -260,19 +323,26 @@ export class DungeonRun {
   act(enemy) {
     const range = distance(enemy, this.player);
     const adjacent = range === 1;
+    const skill = skillOf(enemy);
     if (ENEMIES[enemy.type].boss) return this.actBoss(enemy, adjacent);
-    if (enemy.type === 'golem' || enemy.type === 'imp') {
+    if (enemy.recovering) {
+      enemy.recovering--;
+      // Close the gap before charging again so a long lane can't turn into an endless chase.
+      if (skill === 'charger' && !enemy.recovering && !adjacent) this.approach(enemy);
+      return;
+    }
+    if (smashes[skill] || spells[skill]) {
       if (enemy.warning) return this.cast(enemy);
-      if (enemy.type === 'golem' && adjacent) {
-        enemy.warning = { type: 'smash', points: neighbors(enemy).filter(point => this.passable(point)) };
-      } else if (enemy.type === 'imp' && range <= 3) {
-        enemy.warning = { type: 'fireball', points: [{ x: this.player.x, y: this.player.y }] };
+      if (smashes[skill] && adjacent) {
+        enemy.warning = { type: 'smash', points: this.attackPattern(enemy, smashes[skill]) };
+      } else if (spells[skill] && range <= 3) {
+        enemy.warning = { type: 'fireball', points: this.attackPattern(enemy, spells[skill]) };
       } else this.approach(enemy);
-    } else if (enemy.type === 'bomb') {
+    } else if (skill === 'bomb') {
       if (enemy.warning) enemy.hp = 0;
       else if (adjacent) enemy.warning = { type: 'bomb' };
       else this.approach(enemy);
-    } else if (enemy.type === 'charger') {
+    } else if (skill === 'charger') {
       if (enemy.warning) {
         const line = this.chargeLine(enemy);
         enemy.warning = null;
@@ -287,6 +357,7 @@ export class DungeonRun {
         this.events.push({ type: 'charge', entity: enemy.id, points: line });
         const destination = line.findLast(point => this.free(point));
         if (destination && enemy.hp > 0 && this.player.hp > 0) this.move(enemy, destination);
+        enemy.recovering = 3;
       } else if (enemy.x === this.player.x || enemy.y === this.player.y) {
         const direction = { x: Math.sign(this.player.x - enemy.x), y: Math.sign(this.player.y - enemy.y) };
         if (lineFrom(enemy, direction, point => this.passable(point)).some(point => same(point, this.player))) {
@@ -298,24 +369,31 @@ export class DungeonRun {
         this.approach(enemy);
       }
     } else {
-      if (enemy.type === 'priest' && this.mend(enemy)) return;
+      if (skill === 'priest' && this.mend(enemy)) return;
       if (adjacent) {
         this.strike(enemy);
-        if (enemy.type === 'boxer' && enemy.hp > 0 && this.player.hp > 0) {
+        if (skill === 'boxer' && enemy.hp > 0 && this.player.hp > 0) {
           const beyond = { x: 2 * this.player.x - enemy.x, y: 2 * this.player.y - enemy.y };
           if (this.free(beyond) && this.room.tiles[at(beyond)].kind !== 'door') {
             this.move(this.player, beyond);
+            enemy.recovering = 1;
           }
         }
         return;
       }
-      if (enemy.type === 'bat') {
+      if (skill === 'pounce' && range >= 3 && (enemy.x === this.player.x || enemy.y === this.player.y)) {
+        const step = { x: Math.sign(this.player.x - enemy.x), y: Math.sign(this.player.y - enemy.y) };
+        const mid = offset(enemy, step);
+        const landing = offset(mid, step);
+        if (this.free(mid) && this.free(landing)) return this.move(enemy, landing);
+      }
+      if (skill === 'bat') {
         const dx = Math.sign(this.player.x - enemy.x);
         const dy = Math.sign(this.player.y - enemy.y);
         const diagonal = { x: enemy.x + dx, y: enemy.y + dy };
         if (dx && dy && this.free(diagonal)) return this.move(enemy, diagonal);
       }
-      if (enemy.type === 'wraith' && this.phase(enemy)) return;
+      if (skill === 'wraith' && this.phase(enemy)) return;
       this.approach(enemy);
     }
   }
@@ -328,13 +406,17 @@ export class DungeonRun {
       enemy.warning = null;
       this.events.push({ type: 'slam', entity: enemy.id, points: marked });
       for (const entity of this.entities()) {
-        if (entity !== enemy && marked.some(point => same(point, entity))) this.damage(entity, damage);
+        if (entity !== enemy && marked.some(point => same(point, entity))) {
+          // A telegraphed boss strike always deals at least half damage through armor.
+          this.damage(entity, damage, Math.ceil(damage / 2));
+        }
       }
       return;
     }
 
     const summoned = this.room.enemies.filter(other => other.summoned && other.hp > 0).length;
-    if (enemy.moves >= 2 && (enemy.moves - 2) % 5 === 0 && summoned + summons.length <= 4) {
+    const secondWave = interval === 3 ? 8 : 7;
+    if ((enemy.moves === 2 || enemy.moves === secondWave) && summoned + summons.length <= 4) {
       const spawn = surrounding(enemy).filter(point => this.free(point));
       if (spawn.length >= summons.length) {
         for (const [index, type] of summons.entries()) {
@@ -346,7 +428,10 @@ export class DungeonRun {
       }
     }
     if (enemy.moves % interval === 0) {
-      enemy.warning = { type: 'slam', points: this.bossWarning(enemy, pattern) };
+      const index = enemy.casts ?? 0;
+      const shape = Array.isArray(pattern) ? pattern[index % pattern.length] : pattern;
+      enemy.casts = index + 1;
+      enemy.warning = { type: 'slam', points: this.attackPattern(enemy, shape) };
     } else if (adjacent) {
       this.strike(enemy);
     } else {
@@ -354,14 +439,35 @@ export class DungeonRun {
     }
   }
 
-  bossWarning(enemy, pattern) {
-    if (pattern === 'cross') {
-      return DIRECTIONS.flatMap(direction => lineFrom(enemy, direction, point => this.passable(point)));
+  attackPattern(enemy, pattern) {
+    const center = { x: this.player.x, y: this.player.y };
+    const open = point => !same(point, enemy) && this.passable(point);
+    if (pattern === 'point') return [center];
+    if (pattern === 'ring') return surrounding(enemy).filter(open);
+    if (pattern === 'adjacent') return neighbors(enemy).filter(open);
+    if (pattern === 'cross' || pattern === 'sun') {
+      const rays = pattern === 'cross' ? DIRECTIONS : allRays;
+      return rays.flatMap(direction => {
+        const line = lineFrom(enemy, direction, open);
+        // Leave a diagonal pocket next to the Pharaoh for a melee dodge.
+        return direction.x && direction.y ? line.slice(1) : line;
+      });
     }
-    const points = pattern === 'row'
-      ? Array.from({ length: SIZE }, (_, x) => ({ x, y: this.player.y }))
-      : surrounding(enemy);
-    return points.filter(point => !same(enemy, point) && this.passable(point));
+    // Snapshot coordinates so neither movement nor knockback retargets a cast.
+    return Array.from({ length: SIZE * SIZE }, (_, i) => position(i)).filter(point => {
+      if (!open(point)) return false;
+      const dx = Math.abs(point.x - center.x);
+      const dy = Math.abs(point.y - center.y);
+      switch (pattern) {
+        case 'row': return dy === 0;
+        case 'column': return dx === 0;
+        case 'thicket': return dx === dy && dx <= 1;
+        case 'tide': return dy % 2 === 0;
+        case 'fork': return dx === dy;
+        case 'moon': return (dx + dy) % 2 === 0;
+        default: throw new Error(`Unknown attack pattern: ${pattern}`);
+      }
+    });
   }
 
   chargeLine(enemy) {
@@ -398,8 +504,12 @@ export class DungeonRun {
   }
 
   gainGold(base, point) {
-    const bonus = 5 * (this.talents.fortune ?? 0) + 20 * (this.upgrades.fortune ?? 0);
-    const gained = Math.floor((base * (100 + bonus)) / 100);
+    const bonus = 5 * (this.talents.fortune ?? 0) + 10 * (this.upgrades.fortune ?? 0);
+    // Carry fractional bonuses so Fortune also helps on small pickups.
+    const scaled = base * (100 + bonus) + this.goldRemainder;
+    const gained = Math.floor(scaled / 100);
+    this.goldRemainder = scaled % 100;
+    if (!gained) return;
     this.gold += gained;
     this.events.push({ type: 'gold', amount: gained, point: { x: point.x, y: point.y } });
   }
@@ -414,16 +524,20 @@ export class DungeonRun {
     if (this.defeated.length) {
       const count = this.defeated.length;
       const combo = COMBOS[Math.min(count, 5)];
-      const baseGold = this.defeated.reduce((sum, enemy) => sum + ENEMIES[enemy.type].gold, 0);
+      const baseGold = this.defeated.reduce((sum, enemy) => sum + (enemy.summoned ? 0 : ENEMIES[enemy.type].gold), 0);
       const xp = this.defeated.reduce((sum, enemy) => sum + ENEMIES[enemy.type].xp, 0);
       this.gainGold(baseGold * combo.multiplier, this.player);
-      this.gainXp(xp);
+      const insight = Math.min(count, this.supplies.insight ?? 0);
+      if (insight) this.supplies.insight -= insight;
+      this.gainXp(xp + insight);
       this.highestCombo = Math.max(this.highestCombo, count);
       if (count > 1) this.events.push({ type: 'combo', label: combo.name, multiplier: combo.multiplier });
     }
     if (this.room.clearEligible && !this.room.cleared && this.room.enemies.every(enemy => enemy.hp <= 0)) {
       this.room.cleared = true;
-      this.gainGold(ROOM_CLEAR.gold, this.player);
+      const elite = this.room.type === 'elite';
+      if (elite) this.unlockExits();
+      this.gainGold(ROOM_CLEAR.gold + (elite ? 4 : 0), this.player);
       this.gainXp(ROOM_CLEAR.xp);
       this.heal(this.upgrades.regeneration ?? 0);
       this.events.push({ type: 'clear' });
@@ -476,7 +590,7 @@ export class DungeonRun {
     } else if (Object.hasOwn(BONUS_CHOICES, id)) {
       this.events = [];
       if (id === 'bonusHeal') this.heal(5);
-      else this.gainGold(id === 'bonusGold' ? 25 : 35, this.player);
+      else this.gainGold(id === 'bonusGold' ? 10 : 15, this.player);
     } else {
       return false;
     }
