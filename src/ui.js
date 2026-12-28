@@ -1,10 +1,10 @@
 import {
-  BONUS_CHOICES, CHAPTERS, COMBOS, DIRECTIONS, ENEMIES, EXCHANGES, GEM_REROLL_COST,
+  BONUS_CHOICES, CHAPTERS, COMBOS, DAILY_GOLD, DIRECTIONS, ENEMIES, EXCHANGES, GEM_REROLL_COST, ITEMS, STOCK_LIMIT,
   ROOMS, SIZE, TALENTS, UPGRADES, chapterFor, chapterUnlocked, latestChapter, xpRequired,
-} from './config.js?v=8';
+} from './config.js?v=16';
 import { at, same } from './grid.js';
-import { talentCost } from './save.js?v=8';
-import { roomTypes } from './rooms.js?v=9';
+import { talentCost } from './save.js?v=16';
+import { roomTypes } from './rooms.js?v=16';
 
 // Cell order in the six-column, five-row UI icon sheet.
 const icons = [
@@ -13,7 +13,29 @@ const icons = [
   'down', 'left', 'close', 'check',
 ];
 
+// Painted skills and equipment share a five-column, three-row atlas.
+const buildIcons = [
+  'dash', 'thorns', 'whirlwind', 'power', 'vitality',
+  'iron', 'thunder', 'fire', 'explosive', 'regeneration',
+  'knockback', 'fortune', 'vampire', 'mail', 'blade',
+];
+
+const supplyIcons = ['tonic', 'ward', 'fury', 'insight'];
+const talentIcons = ['hammer', 'winged-heart', 'lion-shield', 'treasure-chest', 'tome'];
+
 const icon = name => {
+  const talent = talentIcons.indexOf(name);
+  if (talent >= 0) {
+    return `<i class="talent-icon" aria-hidden="true" style="background-position:${talent * 25}% 0"></i>`;
+  }
+  const supply = supplyIcons.indexOf(name);
+  if (supply >= 0) {
+    return `<i class="supply-icon" aria-hidden="true" style="background-position:${supply % 2 * 100}% ${Math.floor(supply / 2) * 100}%"></i>`;
+  }
+  const cell = buildIcons.indexOf(name);
+  if (cell >= 0) {
+    return `<i class="build-icon" aria-hidden="true" style="background-position:${cell % 5 * 25}% ${Math.floor(cell / 5) * 50}%"></i>`;
+  }
   const index = icons.indexOf(name);
   if (index < 0) return '';
   return `<i class="icon icon-${name}" aria-hidden="true" style="--ix:${index % 6 * 20}%;--iy:${Math.floor(index / 6) * 25}%"></i>`;
@@ -34,7 +56,7 @@ const bar = (type, value, max, label) =>
   `<progress class="meter meter-${type}" value="${value}" max="${max}" aria-label="${label}"></progress>`;
 
 export function renderMenu(profile, chapter = latestChapter(profile)) {
-  const index = CHAPTERS.indexOf(chapter);
+  const index = CHAPTERS.findIndex(entry => entry.id === chapter.id);
   const unlocked = chapterUnlocked(profile, index);
   const cleared = profile.completedChapters.includes(chapter.id);
   const best = profile.bestRooms[chapter.id];
@@ -74,7 +96,7 @@ function guide(chapter) {
     const enemy = ENEMIES[type];
     return `<article class="guide-entry">
       <div class="guide-portrait" aria-hidden="true">${sprite(type)}</div>
-      <div><h3>${enemy.name} <small>${enemy.hp} HP</small></h3>
+      <div><h3>${enemy.name} <small>${enemy.hp} HP${chapter.eliteHp && !enemy.boss ? ` · ${enemy.hp + chapter.eliteHp} elite` : ''}</small></h3>
       <p>${enemy.tip ?? chapter.bossHint}</p></div>
     </article>`;
   }).join('');
@@ -111,7 +133,8 @@ export function renderChapters(profile) {
       </div>
     </article>`;
   }).join('');
-  return subpage('Chapters', profile, `<div class="campaign-list">${entries}</div>`);
+  const cleared = CHAPTERS.filter(chapter => profile.completedChapters.includes(chapter.id)).length;
+  return subpage('Chapters', profile, `<p class="page-note">${cleared} / ${CHAPTERS.length} chapters cleared</p><div class="campaign-list">${entries}</div>`);
 }
 
 export function renderTalents(profile, busy) {
@@ -140,7 +163,88 @@ export function productRewards(product) {
   ].filter(Boolean).join(' + ');
 }
 
-export function renderShop(store, iap, busy) {
+function itemCard(item, detail, action) {
+  return `<article class="store-card">
+    <div class="card-icon">${icon(item.icon)}</div>
+    <div class="card-copy"><h3>${item.name}</h3><p>${item.text}</p>
+      <small class="item-detail">${detail}</small>
+    </div>${action}
+  </article>`;
+}
+
+function renderGoods(profile, busy) {
+  return ['Consumables', 'Boosts', 'Equipment'].map(category => {
+    const gear = category === 'Equipment';
+    const cards = Object.entries(ITEMS).filter(([, item]) => item.category === category).map(([id, item]) => {
+      const count = profile.inventory[id] ?? 0;
+      const equipped = profile.equipped === id;
+      if (gear && count) {
+        return itemCard(item, 'Owned', button(equipped ? 'Equipped' : 'Equip', 'equip', {
+          id, style: 'secondary', off: busy || equipped, aria: `${equipped ? 'Equipped' : 'Equip'} ${item.name}`,
+        }));
+      }
+      const full = count >= STOCK_LIMIT;
+      const detail = gear ? 'Permanent' : `In pack · ${count}/${STOCK_LIMIT}`;
+      const price = full ? 'Full' : `${icon('coin')} ${item.cost}`;
+      return itemCard(item, detail, button(price, 'buyItem', {
+        id, style: 'secondary cost-button', off: busy || full || profile.gold < item.cost,
+        aria: full ? `${item.name} full` : `Buy ${item.name} for ${item.cost} gold`,
+      }));
+    }).join('');
+    const note = gear ? '<p class="page-note">Equip one piece for future runs. Your first piece equips automatically.</p>' : '';
+    return `<h2 class="section-title">${category}</h2>${note}${cards}`;
+  }).join('');
+}
+
+function hudTip(item, detail = '') {
+  return `<div class="hud-tip" role="tooltip"><strong>${item.name}${detail ? ` · ${detail}` : ''}</strong> ${item.text}</div>`;
+}
+
+function renderUpgrade(item, level) {
+  const detail = level ? `Rank ${level} of ${item.max}` : 'Equipped';
+  const badge = level ? `<b>${level}</b>` : '';
+  return `<div class="hud-entry">
+    <span class="upgrade-icon${level ? '' : ' equipped'}" tabindex="0" role="img"
+      aria-label="${item.name}, ${detail}. ${item.text}">${icon(item.icon)}${badge}</span>
+    ${hudTip(item, detail)}
+  </div>`;
+}
+
+function renderSupplies(run, profile, locked) {
+  const slots = [];
+  for (const [id, item] of Object.entries(ITEMS)) {
+    if (item.category === 'Equipment') continue;
+    const remaining = run.supplies[id];
+    const stock = profile.inventory[id] ?? 0;
+    if (!stock && remaining === undefined) continue;
+    const active = remaining > 0;
+    const used = remaining === 0;
+    const full = id === 'tonic' && run.player.hp === run.player.maxHp;
+    let status = full ? 'Full HP' : `Use ×${stock}`;
+    if (used) status = 'Used';
+    if (active) {
+      const unit = { ward: 'hit', fury: 'attack', insight: 'kill' }[id];
+      status = `${remaining} ${unit}${remaining === 1 ? '' : 's'}`;
+    }
+    const name = { tonic: 'Tonic', ward: 'Ward', fury: 'Oil', insight: 'Scroll' }[id];
+    const control = button(`<span>${icon(item.icon)} ${name}</span><small>${active ? '✓ ' : ''}${status}</small>`, 'useSupply', {
+      id, style: `supply-slot${active ? ' active' : ''}${used ? ' spent' : ''}`,
+      off: locked || !stock || !run.canUse(id),
+      aria: `${item.name}, ${active ? 'active, ' : ''}${status}. ${item.text}`,
+    });
+    slots.push(`<div class="hud-entry">${control}${hudTip(item)}</div>`);
+  }
+  return slots.length ? `<div class="supply-bar" role="group" aria-label="Supplies" aria-live="polite">${slots.join('')}</div>` : '';
+}
+
+export function renderShop(store, iap, busy, offers = false) {
+  const tabs = `<div class="shop-tabs">
+    ${button(`${icon('swords')} Outfitter`, 'shopTab', { id: 'items', style: offers ? 'secondary' : 'primary' })}
+    ${button(`${icon('gem')} Rewards & Packs`, 'shopTab', { id: 'offers', style: offers ? 'primary' : 'secondary' })}
+  </div>`;
+  if (!offers) return subpage('Shop', store.profile, `${tabs}
+    <p class="page-note">Tap a supply above the movement controls to use it once per run.</p>
+    ${renderGoods(store.profile, busy)}`);
   const products = iap.getProducts();
   const productCard = product => {
     const owned = iap.isProductOwned(product.id);
@@ -153,7 +257,7 @@ export function renderShop(store, iap, busy) {
       })}
     </article>`;
   };
-  const daily = [['gold', '100 Gold', 'coin'], ['gems', '10 Gems', 'gem']].map(([id, label, symbol]) => {
+  const daily = [['gold', `${DAILY_GOLD} Gold`, 'coin'], ['gems', '10 Gems', 'gem']].map(([id, label, symbol]) => {
     const available = store.dailyAvailable(id);
     return `<article class="store-card">
       <div class="card-icon">${icon(symbol)}</div>
@@ -165,7 +269,7 @@ export function renderShop(store, iap, busy) {
     <div class="card-icon">${icon('coin')}</div><div class="card-copy"><h3>${amount(offer.gold)} Gold</h3></div>
     ${button(`${icon('gem')} ${offer.gems}`, 'exchange', { id: offer.gems, style: 'secondary cost-button', off: busy || store.profile.gems < offer.gems, aria: `Exchange ${offer.gems} gems for ${amount(offer.gold)} gold` })}
   </article>`).join('');
-  return subpage('Shop', store.profile, `
+  return subpage('Shop', store.profile, `${tabs}
     <p class="shop-notice">${icon('shield')} All purchases are simulated. No real money is charged.</p>
     <h2 class="section-title">Free Rewards</h2>${daily}
     <h2 class="section-title">Starter Pack</h2>${productCard(products[0])}
@@ -290,7 +394,9 @@ function effects(events) {
     if (hit) result.push(`<span class="effect effect-hit" style="${coordinates(hit.point)};--angle:${angle}rad"></span>`);
   }
   for (const event of events) {
-    if (['damage', 'heal', 'gold'].includes(event.type)) {
+    if (event.type === 'block') {
+      result.push(`<span class="effect float float-heal" style="${coordinates(event.point)};--stack:0">Block</span>`);
+    } else if (['damage', 'heal', 'gold'].includes(event.type)) {
       const key = at(event.point);
       const index = coordinateStack.get(key) ?? 0;
       coordinateStack.set(key, index + 1);
@@ -304,6 +410,8 @@ function effects(events) {
       result.push(`<span class="effect effect-${event.type}" style="${coordinates(event.point)};--angle:${event.direction?.y ? 90 : 0}deg"></span>`);
     } else if (event.type === 'death') {
       result.push(`<span class="effect fade-death" style="${coordinates(event.point)}">${sprite(event.enemy)}</span>`);
+    } else if (event.type === 'fireball' && event.points.length > 1) {
+      for (const point of event.points) result.push(`<span class="effect effect-slam" style="${coordinates(point)}"></span>`);
     } else if (event.type === 'fireball' || event.type === 'mend') {
       const target = event.point ?? event.points[0];
       result.push(`<span class="effect missile effect-${event.type}" style="${coordinates(target)};--dx:${event.from.x - target.x};--dy:${event.from.y - target.y}"></span>`);
@@ -341,16 +449,22 @@ function renderBoard(run, animate, shake, warnings) {
 }
 
 function roomHint(run, warnings) {
-  if (warnings.size === 1 && [...warnings.values()][0] === 'fireball') return 'Fireball incoming! Move off the marked tile.';
+  if ([...warnings.values()].includes('slam')) return 'Dodge the marked tiles! Boss strikes pierce armor.';
+  if (warnings.size === 1 && [...warnings.values()][0] === 'fireball') return 'Spell incoming! Move off the marked tile.';
   if (warnings.size) return 'Marked tiles will be hit next turn.';
   if (run.room.type === 'boss') return run.chapter.bossHint;
+  if (run.room.type === 'elite') {
+    if (run.room.cleared) return 'Elite defeated. The exits are open.';
+    return `Defeat all enemies to open the exits · ${run.room.enemies.length} left`;
+  }
   if (run.chapterId === CHAPTERS[0].id && run.room.number === 1) {
     if (run.turn === 0) return 'Swipe the board or tap an arrow to move.';
     if (!run.room.cleared) return 'Step toward an enemy to attack it.';
     return 'Step onto a door to enter the next room.';
   }
   const enemy = run.room.enemies.at(-1);
-  if (enemy && run.room.number <= 3) return `${enemy.name} · ${ENEMIES[enemy.type].tip}`;
+  if (enemy && run.room.number <= 3 && ENEMIES[enemy.type].tip) return `${enemy.name} · ${ENEMIES[enemy.type].tip}`;
+  if (run.room.doors.some(door => door.destination === 'elite')) return 'Elite doors lead to a fight you must finish.';
   return 'Step onto a door to advance. You can leave enemies behind.';
 }
 
@@ -358,7 +472,8 @@ export function renderGame(run, profile, { animate = false, locked = false } = {
   const chapter = run.chapter;
   const boss = run.room.enemies.find(enemy => ENEMIES[enemy.type].boss);
   const doors = [...run.room.doors].sort((first, second) => first.edge - second.edge);
-  const upgrades = Object.entries(run.upgrades);
+  const upgrades = Object.entries(run.upgrades).map(([id, level]) => [UPGRADES[id], level]);
+  if (run.equipped) upgrades.unshift([ITEMS[run.equipped], '']);
   const warnings = run.telegraphs();
   return `<section class="game-screen" data-chapter="${chapter.id}" aria-label="${chapter.name} dungeon">
     <div class="game-top">
@@ -387,17 +502,18 @@ export function renderGame(run, profile, { animate = false, locked = false } = {
         }).join('')}</div>
       </div>
     </div>
+    ${renderSupplies(run, profile, locked)}
     <div class="control-dock">
       <nav class="move-controls" aria-label="Movement">${['up', 'right', 'down', 'left'].map((symbol, id) =>
         button(icon(symbol), 'move', { id, style: 'secondary move-key', aria: `Move ${DIRECTIONS[id].name.toLowerCase()}` })).join('')}</nav>
       <div class="run-details">
         <div class="turn-stat"><span class="eyebrow">Turn</span><strong>${run.turn}</strong>
-          <span aria-label="Attack ${run.player.attack}" title="Attack">${icon('swords')} ${run.player.attack}</span>
+          <span aria-label="Next attack ${run.nextAttack}" title="Next attack">${icon('swords')} ${run.nextAttack}</span>
           <span aria-label="Defense ${run.player.defense}" title="Defense">${icon('shield')} ${run.player.defense}</span>
         </div>
         ${!upgrades.length ? `<p class="kill-count">${icon('skull')} ${run.kills} defeated</p>` : ''}
-        ${upgrades.length ? `<div class="upgrade-strip"><span class="eyebrow">Active upgrades</span>
-          <div class="upgrade-chips">${upgrades.map(([id, level]) => `<span title="${UPGRADES[id].text}">${icon(UPGRADES[id].icon)} ${UPGRADES[id].name} <b>${level}</b></span>`).join('')}</div>
+        ${upgrades.length ? `<div class="upgrade-strip"><span class="eyebrow">${run.equipped ? 'Gear & upgrades' : 'Active upgrades'}</span>
+          <div class="upgrade-chips">${upgrades.map(([item, level]) => renderUpgrade(item, level)).join('')}</div>
         </div>` : ''}
       </div>
     </div>
@@ -409,6 +525,8 @@ export function renderResults(run, profile, claim, busy) {
   const won = run.status === 'victory';
   const first = won && (claim?.gems || !profile.completedChapters.includes(chapter.id));
   const next = won && claim ? CHAPTERS[CHAPTERS.indexOf(chapter) + 1] : null;
+  const complete = won && chapter === CHAPTERS.at(-1) &&
+    CHAPTERS.every(entry => entry === chapter || profile.completedChapters.includes(entry.id));
   const combo = COMBOS[Math.min(run.highestCombo, 5)];
   const stats = [
     ['Room Reached', `${run.room.number} / ${chapter.rooms}`], ['Monsters Defeated', run.kills],
@@ -416,7 +534,7 @@ export function renderResults(run, profile, claim, busy) {
   ];
   return `<section class="results-screen panel" aria-labelledby="result-title">
     <div class="result-emblem ${won ? 'won' : ''}">${icon(won ? 'crown' : 'skull')}</div>
-    <p class="eyebrow">${chapter.name}</p><h1 id="result-title">${won ? 'Victory!' : 'Defeat'}</h1>
+    <p class="eyebrow">${chapter.name}</p><h1 id="result-title">${complete ? 'Campaign Complete!' : won ? 'Victory!' : 'Defeat'}</h1>
     <div class="results-ledger parchment">
       <dl class="result-stats">${stats.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl>
       <div class="reward-summary">
@@ -538,7 +656,8 @@ export function renderDialog(state, store, run, ad, busy, simulation) {
         <li>Step toward a monster to attack. Enemies act after each move or attack.</li>
         <li>Leave marked tiles before the next turn. Lure enemies into each other’s attacks.</li>
         <li>Collect gold and potions. Spikes hurt any character that steps onto them.</li>
-        <li>Choose a door to advance. You can leave standard rooms while enemies are alive.</li>
+        <li>Leave standard rooms at any time. Defeat all enemies in elite rooms to unlock the exits and earn 4 extra gold.</li>
+        <li>Boss strikes on marked tiles deal at least half damage through armor. A Ward Stone can still block one hit.</li>
       </ul>${run ? `<details class="field-guide parchment"><summary>${run.chapter.name} bestiary</summary>${guide(run.chapter)}</details>` : ''}
       ${button('Back', 'closeHelp', { style: 'primary wide' })}`, 'book');
     case 'ad':

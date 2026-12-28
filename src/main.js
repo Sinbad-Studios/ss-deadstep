@@ -1,11 +1,11 @@
-import { DungeonAudio } from './audio.js?v=8';
-import { CHAPTERS, DIRECTIONS, EXCHANGES, GEM_REROLL_COST, UPGRADES, chapterFor, chapterUnlocked, latestChapter } from './config.js?v=8';
-import { DungeonRun } from './game.js?v=9';
-import { bindMovement } from './input.js';
-import { ProfileStore, SAVE_KEY } from './save.js?v=8';
+import { DungeonAudio } from './audio.js?v=10';
+import { CHAPTERS, DAILY_GOLD, DIRECTIONS, EXCHANGES, GEM_REROLL_COST, ITEMS, UPGRADES, chapterFor, chapterUnlocked, latestChapter } from './config.js?v=16';
+import { DungeonRun } from './game.js?v=16';
+import { bindMovement, bindHudTips } from './input.js?v=16';
+import { ProfileStore, SAVE_KEY } from './save.js?v=16';
 import { AdService } from './services/ad-service.js';
-import { IAPService } from './services/iap-service.js';
-import { renderBestiary, renderChapters, renderDialog, renderGame, renderMenu, renderResults, renderSettings, renderShop, renderTalents } from './ui.js?v=9';
+import { IAPService } from './services/iap-service.js?v=10';
+import { renderBestiary, renderChapters, renderDialog, renderGame, renderMenu, renderResults, renderSettings, renderShop, renderTalents } from './ui.js?v=16';
 
 const app = document.querySelector('#app');
 const overlay = document.querySelector('#overlay');
@@ -27,6 +27,7 @@ let animating = false;
 let runClaim = null;
 let noticeTimer = null;
 let preview = null;
+let showOffers = false;
 
 function visibleDialog() {
   if (dialog) return dialog;
@@ -45,12 +46,15 @@ function render(animate = false, dialogFocus = '') {
   document.body.dataset.screen = screen;
   document.body.dataset.chapter = run?.chapterId ?? '';
   if (screen === 'game') {
+    const upgradeOffset = app.querySelector('.upgrade-chips')?.scrollLeft ?? 0;
     app.innerHTML = results
       ? renderResults(run, profile, runClaim, busy)
-      : renderGame(run, profile, { animate, locked: run.status !== 'playing' });
+      : renderGame(run, profile, { animate, locked: busy || run.status !== 'playing' });
+    const chips = app.querySelector('.upgrade-chips');
+    if (chips && upgradeOffset) chips.scrollLeft = upgradeOffset;
   } else if (screen === 'shop') {
     const offset = app.querySelector('.sub-body')?.scrollTop ?? 0;
-    app.innerHTML = renderShop(store, iap, busy);
+    app.innerHTML = renderShop(store, iap, busy, showOffers);
     app.querySelector('.sub-body').scrollTop = offset;
   } else if (screen === 'talents') {
     app.innerHTML = renderTalents(profile, busy);
@@ -65,7 +69,7 @@ function render(animate = false, dialogFocus = '') {
   }
 
   const modal = visibleDialog();
-  const track = !run || results ? 'title' : run.room.type === 'boss' ? 'boss' : run.chapterId;
+  const track = !run || results ? 'title' : run.room.type === 'boss' ? 'boss' : run.chapter.music ?? run.chapterId;
   audio.sync(track, Boolean(modal || results));
   if (modal) {
     overlay.classList.toggle('full-ad', modal.type === 'ad');
@@ -110,7 +114,7 @@ function play(chapterId = latestChapter(store.profile).id) {
   const pending = store.profile.pendingRuns[0];
   const index = CHAPTERS.findIndex(chapter => chapter.id === chapterId);
   if (!pending && (index < 0 || !chapterUnlocked(store.profile, index))) return;
-  run = pending ?? new DungeonRun(store.profile.talents, { chapterId });
+  run = pending ?? new DungeonRun(store.profile.talents, { chapterId, equipped: store.profile.equipped });
   preview = null;
   runClaim = null;
   navigate('game');
@@ -279,7 +283,34 @@ const actions = {
   menu: () => navigate('menu'),
   chapters: () => navigate('chapters'),
   talents: () => navigate('talents'),
-  shop: () => navigate('shop'),
+  shop: () => {
+    showOffers = false;
+    navigate('shop');
+  },
+  shopTab: id => {
+    showOffers = id === 'offers';
+    app.querySelector('.sub-body').scrollTop = 0;
+    render();
+  },
+  buyItem: async id => {
+    if (screen !== 'shop') return;
+    if (await transact(() => store.buyItem(id))) {
+      audio.play('gold');
+      toast(`${ITEMS[id].name} purchased for ${ITEMS[id].cost} gold.`);
+    }
+  },
+  equip: id => transact(() => store.equip(id)),
+  useSupply: async id => {
+    if (!canMove() || !run.canUse(id)) return;
+    const used = await transact(async () => {
+      if (!await store.consume(id)) return false;
+      return run.useSupply(id);
+    });
+    if (used) {
+      audio.play(id === 'tonic' ? 'heal' : 'claim');
+      if (id === 'tonic') render(true);
+    }
+  },
   settings: () => navigate('settings'),
   move: id => move(DIRECTIONS[Number(id)]),
   resume: () => { dialog = null; render(); },
@@ -354,7 +385,7 @@ const actions = {
   daily: id => {
     if (!store.dailyAvailable(id)) return;
     const gold = id === 'gold';
-    return showAd(gold ? 'dailyGold' : 'dailyGems', `Claim your daily ${gold ? '100 gold' : '10 gems'}.`,
+    return showAd(gold ? 'dailyGold' : 'dailyGems', `Claim your daily ${gold ? DAILY_GOLD + ' gold' : '10 gems'}.`,
       () => transact(() => store.claimDaily(id)));
   },
   finishAd: () => ads.finish(),
@@ -484,7 +515,7 @@ window.addEventListener('storage', event => {
     run.godMode = false;
     if (!animating) render();
   }
-  if (screen !== 'game' && !dialog && !busy) render();
+  if (!dialog && !busy && (screen !== 'game' || canMove())) render();
   else audio.sync();
 });
 
@@ -492,5 +523,6 @@ window.addEventListener('focus', () => {
   if (screen === 'shop' && !dialog && !busy) render();
 });
 
+bindHudTips(app);
 bindMovement({ enabled: canMove, move, pause });
 render();

@@ -5,6 +5,72 @@ const keyDirections = new Map([
   ['arrowdown', 2], ['s', 2], ['arrowleft', 3], ['a', 3],
 ]);
 
+export function bindHudTips(app) {
+  let press = null;
+  let suppressClick = null;
+
+  function endPress() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press.entry.classList.remove('inspecting');
+    press = null;
+  }
+
+  app.addEventListener('pointerover', event => {
+    if (event.pointerType === 'mouse') event.target.closest('.hud-entry')?.classList.add('inspecting');
+  });
+  app.addEventListener('pointerout', event => {
+    const entry = event.target.closest('.hud-entry');
+    if (event.pointerType === 'mouse' && entry && !entry.contains(event.relatedTarget)) {
+      entry.classList.remove('inspecting');
+    }
+  });
+  app.addEventListener('contextmenu', event => {
+    if (event.target.closest('.hud-entry')) event.preventDefault();
+  });
+  app.addEventListener('wheel', event => {
+    if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return;
+    const row = event.target.closest('.upgrade-chips');
+    if (!row || row.scrollWidth <= row.clientWidth) return;
+    const previous = row.scrollLeft;
+    row.scrollLeft += event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY) * 44;
+    if (row.scrollLeft !== previous) event.preventDefault();
+  }, { passive: false });
+  app.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
+    endPress();
+    suppressClick = null;
+    const entry = event.target.closest('.hud-entry');
+    if (!entry || event.pointerType === 'mouse' || event.button !== 0) return;
+    event.target.setPointerCapture(event.pointerId);
+    const timer = setTimeout(() => {
+      entry.classList.add('inspecting');
+      suppressClick = entry;
+    }, 450);
+    press = { entry, timer, id: event.pointerId, x: event.clientX, y: event.clientY };
+  });
+  app.addEventListener('pointermove', event => {
+    if (press?.id !== event.pointerId) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 12) {
+      suppressClick = press.entry;
+      endPress();
+    }
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    app.addEventListener(type, event => {
+      if (press?.id === event.pointerId) endPress();
+    });
+  }
+  window.addEventListener('blur', endPress);
+  // Touch browsers can synthesize a click after pointerup, even after a hold.
+  app.addEventListener('click', event => {
+    if (event.detail && suppressClick?.contains(event.target)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  });
+}
+
 export function bindMovement({ enabled, move, pause }) {
   let start = null;
   const held = new Set();
